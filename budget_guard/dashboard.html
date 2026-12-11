@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Budget Guard for Parallel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0e0f12; --card:#17191e; --line:#262a31; --text:#e8eaee; --mute:#8b919c;
+          --ok:#4cc38a; --warn:#f5a524; --bad:#ef5350; --accent:#7aa2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:15px/1.5 -apple-system, Segoe UI, Inter, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--mute); margin-bottom: 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:22px; margin-bottom:16px; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  .big { font-size: 40px; font-weight: 650; letter-spacing:-0.02em; }
+  .mute { color: var(--mute); }
+  .bar { height: 16px; background:#101216; border:1px solid var(--line); border-radius: 999px; overflow:hidden; margin:14px 0 6px; }
+  .fill { height:100%; width:0; background:var(--ok); transition: width .4s, background .4s; }
+  .banner { display:none; background:rgba(239,83,80,.12); border:1px solid var(--bad); color:#ffb4b2;
+            padding:12px 16px; border-radius:10px; margin-bottom:16px; font-weight:600; }
+  .banner.on { display:block; }
+  .tip { display:none; background:rgba(245,165,36,.1); border:1px solid var(--warn); color:#ffd89a;
+         padding:12px 16px; border-radius:10px; margin-bottom:16px; font-size:14px; }
+  .tip.on { display:block; }
+  table { width:100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:500; }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .tag { padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
+  .tag.blocked { color:#ffb4b2; border-color:var(--bad); }
+  .tag.ok { color:#a5e8c7; }
+  .tag.refunded { color: var(--mute); text-decoration: line-through; }
+  .foot { color:var(--mute); font-size:12px; margin-top:18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Budget Guard for Parallel</h1>
+  <div class="sub">A hard spend cap that stops calls before they happen. Costs are estimated from published prices.</div>
+
+  <div id="banner" class="banner">CAPPED: a call was blocked because it would pass your budget.</div>
+  <div id="tip" class="tip"></div>
+
+  <div class="card">
+    <div class="row">
+      <div><div class="mute">Spent</div><div class="big" id="spent">$0.00</div></div>
+      <div style="text-align:right"><div class="mute">Remaining of <span id="limit">$0.00</span></div>
+           <div class="big" id="remaining">$0.00</div></div>
+    </div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="mute"><span id="ncalls">0</span> calls allowed, <span id="nblocked">0</span> blocked</div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead><tr><th>Time</th><th>API</th><th>Detail</th><th class="num">Est. cost</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div class="foot">Reads ledger.jsonl every second. Run your scripts through BudgetGuard and watch this page move.</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const usd = n => "$" + (n < 1 ? n.toFixed(4) : n.toFixed(2));
+function esc(s){ return String(s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+async function tick(){
+  try {
+    const s = await (await fetch("/api/state")).json();
+    const pct = s.limit_usd ? Math.min(100, s.spent_usd / s.limit_usd * 100) : 0;
+    $("spent").textContent = usd(s.spent_usd);
+    $("remaining").textContent = usd(s.remaining_usd);
+    $("limit").textContent = usd(s.limit_usd);
+    $("fill").style.width = pct + "%";
+    $("fill").style.background = pct > 90 ? "var(--bad)" : pct > 70 ? "var(--warn)" : "var(--ok)";
+    $("ncalls").textContent = s.n_calls;
+    $("nblocked").textContent = s.n_blocked;
+    $("banner").classList.toggle("on", s.capped);
+    const unset = s.calls.filter(c => c.flag === "mode_unset").length;
+    $("tip").classList.toggle("on", unset > 0);
+    $("tip").textContent = unset + " search call(s) had no mode set. Per Parallel's docs that defaults to 'advanced' ($5 per 1k), 5x the 'fast' price ($1 per 1k). Set mode explicitly.";
+    $("rows").innerHTML = s.calls.slice().reverse().map(c => {
+      const t = new Date(c.ts*1000).toLocaleTimeString();
+      const st = c.type === "blocked" ? '<span class="tag blocked">blocked</span>'
+               : c.refunded ? '<span class="tag refunded">refunded</span>'
+               : '<span class="tag ok">allowed</span>';
+      return `<tr><td>${t}</td><td>${esc(c.api)}</td><td>${esc(c.note)}</td><td class="num">${usd(c.cost)}</td><td>${st}</td></tr>`;
+    }).join("");
+  } catch(e) {}
+}
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
